@@ -7,6 +7,7 @@ import pandas as pd
 import loguru
 
 from src.Users import UserTele
+from src.monthly_limits import monthly_reset_loop
 from src.bot import Bot_Func, user_error_message
 from src.download_errors import classify_download_error
 from src import utils as ut
@@ -240,6 +241,9 @@ async def main():
     dp.update.middleware(sharedContextMiddleware)
 
     dp.include_routers(test_bot.router, media_bot.router_med, voice_stt.router_stt)
+    # Monthly limit reset; MONTHLY_RESET_SKIP_ZERO=false also notifies users with 0 used.
+    skip_zero = os.getenv("MONTHLY_RESET_SKIP_ZERO", "true").lower() in ("1", "true", "yes")
+    asyncio.create_task(monthly_reset_loop(bot, logger, skip_zero=skip_zero))
     await dp.start_polling(bot)
 
 
