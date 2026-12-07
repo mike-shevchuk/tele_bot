@@ -332,6 +332,7 @@ class Bot_Func:
                 ])
             return True
         except Exception as e:
+            self.log.exception(f"Failed to send {len(paths)} photos")
             await message.reply(f"An error occurred while sending the photos: {e}")
             return False
         finally:
@@ -512,6 +513,7 @@ class Bot_Func:
                 except Exception as photo_err:  # e.g. disk full: reply + record it below
                     photos, e, kind = [], photo_err, classify_download_error(str(photo_err))
                 if photos:
+                    self.log.info(f"📸 gallery-dl returned {len(photos)} photos ({ut.h_readable(total)}) for {med_url}")
                     if strt_dwn_msg:
                         await strt_dwn_msg.delete()
                     return photos, total
@@ -559,6 +561,10 @@ class Bot_Func:
             await user_msg.reply(f"Download finished but file not found. {loc_video=}")
             return
         loc_video = resolved
+        if "tiktok.com" in med_url and (
+            _codecs_of(media_info)[0] == "none" or loc_video.lower().endswith((".m4a", ".mp3"))
+        ):
+            self.log.warning(f"TikTok link returned audio only (photo slideshow?): {med_url}")
 
         # Transcode to H.264 if codec is not Apple-compatible (VP9, AV1, etc.)
         loc_video = await self._ensure_h264(loc_video, media_info, user_msg)
