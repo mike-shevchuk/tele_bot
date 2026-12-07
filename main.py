@@ -135,6 +135,8 @@ async def cmd_numbers(message: types.Message):
 )
 async def handle_inst_tick(message: types.Message, cfg):
     user_bot = message.from_user
+    link = ut.first_url(message.text, ("instagram.com", "tiktok.com"))
+    logger.info(f"User {user_bot.id} {link=}")
     df_t = ut.get_user_by_id(user_bot.id)
 
     environment = jinja2.Environment()
@@ -196,6 +198,7 @@ async def handle_inst_tick(message: types.Message, cfg):
     )
     if isinstance(loc_video, list):  # TikTok photo post, see Bot_Func.get_dwn_media
         if await bot_func.send_photos(message, loc_video, answer_cap):  # also deletes them
+            logger.success(f"✅ Sent {len(loc_video)} photos to user {user.id}: {link}")
             user.use_memory += file_size
             ut.update_row(user)
         return
