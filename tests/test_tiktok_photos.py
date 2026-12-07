@@ -219,6 +219,7 @@ def test_send_failure_still_deletes_photos(tmp_path):
     assert asyncio.run(bf.send_photos(msg, paths, "cap")) is False
 
     assert "telegram down" in msg.reply.call_args.args[0]
+    bf.log.exception.assert_called_once()
     assert not os.path.exists(os.path.dirname(paths[0]))
 
 
