@@ -214,6 +214,12 @@ def setup_logger(LOGGER: loguru.logger, data_name="", log_dir=""):
     return logger
 
 
+def first_url(text: str) -> str:
+    """The first http(s) link in a message ("title\nhttps://..." shares), else the text."""
+    m = re.search(r"https?://\S+", text or "")
+    return m.group(0) if m else (text or "").strip()
+
+
 def expand_url(url: str) -> str:
     try:
         response = requests.head(url, allow_redirects=True)

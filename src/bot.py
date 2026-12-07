@@ -9,6 +9,7 @@ from pathlib import Path
 import yt_dlp
 from src.download_errors import (
     classify_download_error,
+    clean_error_text,
     is_retriable_error,
     ERROR_USER_MESSAGES,
 )
@@ -35,6 +36,11 @@ _YDL_ROBUSTNESS_OPTS = {
     "extractor_retries": 3,
     "socket_timeout": 30,
 }
+
+
+def user_error_message(error: Exception, kind) -> str:
+    """What the user sees for a failed download: the per-kind text, else the clean error."""
+    return ERROR_USER_MESSAGES.get(kind, f"Не вдалося завантажити: {clean_error_text(str(error))}")
 
 
 def _strip_outtmpl_vars(template: str) -> str:
@@ -276,7 +282,7 @@ class Bot_Func:
             self.log.error(f"Failed to record download issue: {e}")
 
     async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
-        med_url = youtubeLink if youtubeLink else user_msg.text
+        med_url = youtubeLink if youtubeLink else ut.first_url(user_msg.text)
 
         loc_video = ydl_opts["outtmpl"]
         # chat_id = where it happened (can be a group); user_id = who (passed by
@@ -430,13 +436,19 @@ class Bot_Func:
             )
             if strt_dwn_msg:
                 await strt_dwn_msg.delete()
-            await user_msg.reply(ERROR_USER_MESSAGES.get(kind, f"Download error: {e}"))
+            await user_msg.reply(user_error_message(e, kind))
             return
         except Exception as e:
-            self.log.error(f"❌ An error occurred: {e}")
+            # e.g. "[Errno 28] No space left on device" lands here, not in DownloadError
+            kind = classify_download_error(str(e))
+            self.log.error(f"❌ An error occurred [{kind.value}]: {e}")
+            self._record_download_issue(
+                med_url, "error", media_info=media_info, error=e,
+                chat_id=chat_id, user_id=user_id, kind=kind,
+            )
             if strt_dwn_msg:
                 await strt_dwn_msg.delete()
-            await user_msg.reply(f"An error occurred: {e}")
+            await user_msg.reply(user_error_message(e, kind))
             return
 
         # Resolve actual file path (hook result first, then glob fallback).
@@ -484,7 +496,9 @@ class Bot_Func:
         ydl_opts = {
             "quiet": True,
             "format": f"bestvideo[height<={max_format}][height>={min_format}]"
-            + f"+bestaudio/best[height<={max_format}][height>={min_format}]",
+            + f"+bestaudio/best[height<={max_format}][height>={min_format}]"
+            # fallback: videos with no 420–1080p stream (e.g. 360p only) used to fail
+            + "/best",
         }
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -509,9 +523,9 @@ class Bot_Func:
     def get_keyboard(self, link):
         try:
             yt_info = self._list_formats(link)
-        except Exception:
-            self.log.error("Failed to download youtube format")
-            return
+        except Exception as e:
+            self.log.error(f"Failed to download youtube format: {e}")
+            raise  # the caller tells the user why, via classify_download_error
 
         # yt_info['id']
         # yt_info['title']

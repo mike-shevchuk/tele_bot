@@ -97,9 +97,7 @@ async def handle_callback(
         ydl_opts, bot_msg, youtubeLink=youtube_url, user_id=user_bot.id
     )
     if not res:
-        await bot_msg.answer(
-            "Не вдалося завантажити. Перевір посилання і спробуй ще раз."
-        )
+        # get_dwn_media already told the user why
         logger.warning(f"Failed to download media with link {youtube_url}\n\n\n")
         return
     loc_media, file_size = res
@@ -192,9 +190,7 @@ async def handle_inline_download(
     )
     await status_msg.delete()
     if not res:
-        await bot.send_message(
-            user_id, "Не вдалося завантажити. Перевір посилання і спробуй ще раз."
-        )
+        # get_dwn_media already told the user why
         if inline_msg_id:
             try:
                 await bot.edit_message_text(

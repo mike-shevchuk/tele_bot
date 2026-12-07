@@ -4,6 +4,7 @@ Pure, dependency-free logic (no yt-dlp / aiogram imports) so it can be unit
 tested in isolation. ``src.bot`` imports the public names from here.
 """
 
+import re
 from enum import Enum
 
 
@@ -14,7 +15,9 @@ class DownloadErrorKind(Enum):
     the user sees, and how the failure is tagged in logs/download_issues.jsonl.
     """
 
+    STORAGE_FULL = "storage_full"  # our disk is full (server problem, not the link)
     AGE_RESTRICTED = "age_restricted"  # site wants sign-in to confirm age
+    NO_VIDEO = "no_video"  # photo post / carousel / slideshow: nothing to download as video
     LOGIN_REQUIRED = "login_required"  # private / sign-in / bot-check
     UNAVAILABLE = "unavailable"  # removed / deleted / private / not found
     GEO_BLOCKED = "geo_blocked"  # not available in this country
@@ -29,11 +32,19 @@ class DownloadErrorKind(Enum):
 # substring wins, so AGE/LOGIN/UNAVAILABLE are checked before the broad
 # EXTRACTION markers. Match is a case-insensitive substring of the message.
 _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
+    DownloadErrorKind.STORAGE_FULL: ("no space left on device",),
     DownloadErrorKind.AGE_RESTRICTED: (
         "confirm your age",
         "age-restricted",
         "age restricted",
         "inappropriate for some users",
+        "isn't available to everyone",  # Instagram sensitive content
+    ),
+    # Before UNSUPPORTED: a TikTok photo link fails as "Unsupported URL .../photo/...".
+    DownloadErrorKind.NO_VIDEO: (
+        "there is no video in this post",
+        "no video formats found",
+        "/photo/",
     ),
     DownloadErrorKind.LOGIN_REQUIRED: (
         "sign in to confirm you're not a bot",
@@ -66,11 +77,13 @@ _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
         "this post may not be available",
         "http error 404",
         "account has been terminated",
+        "video not available",  # TikTok
+        "this video is not available",  # YouTube
     ),
     DownloadErrorKind.UNSUPPORTED: (
         "unsupported url",
         "no suitable extractor",
-        "no video formats found",
+        "[instagram:user]",  # a profile link, not a post (also says "unable to extract")
         "is not a valid url",
     ),
     DownloadErrorKind.NETWORK: (
@@ -80,6 +93,8 @@ _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
         "temporarily",
         "http error 5",
         "remote end closed",
+        "bytes read",  # "0 bytes read, N more expected"
+        "giving up after",
     ),
     DownloadErrorKind.EXTRACTION: (
         "rehydration",
@@ -87,6 +102,7 @@ _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
         "unable to extract",
         "unable to download webpage",
         "challenge",
+        "http error 403",  # YouTube refuses the stream; another attempt often works
     ),
 }
 
@@ -102,6 +118,12 @@ _RETRIABLE_KINDS = frozenset(
 # User-facing (Ukrainian) message per kind. Kinds absent here (e.g. UNKNOWN)
 # fall back to the raw error text at the call site.
 ERROR_USER_MESSAGES = {
+    DownloadErrorKind.STORAGE_FULL: (
+        "😵 На сервері бота закінчилось місце. Спробуй, будь ласка, пізніше."
+    ),
+    DownloadErrorKind.NO_VIDEO: (
+        "📷 У цьому пості немає відео (фото чи слайдшоу). Фото бот поки не качає."
+    ),
     DownloadErrorKind.AGE_RESTRICTED: (
         "🔞 Відео з віковим обмеженням — сайт вимагає вхід/підтвердження віку, "
         "тож завантажити не вдалося."
@@ -138,3 +160,14 @@ def classify_download_error(msg: str) -> DownloadErrorKind:
 def is_retriable_error(msg: str) -> bool:
     """True if the error is a transient kind worth retrying."""
     return classify_download_error(msg) in _RETRIABLE_KINDS
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def clean_error_text(msg: str) -> str:
+    """yt-dlp error text fit for a user: no colour codes, no "ERROR:" prefix,
+    no "please report this issue" tail."""
+    text = _ANSI.sub("", msg).strip()
+    text = re.sub(r"^ERROR:\s*", "", text)
+    return text.split("; please report this issue")[0].strip()
