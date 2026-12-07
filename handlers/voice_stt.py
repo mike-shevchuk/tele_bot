@@ -3,6 +3,7 @@ from io import BytesIO
 
 import httpx
 from aiogram import Bot, F, Router, types
+from src import utils as ut
 
 router_stt = Router()
 
@@ -18,6 +19,19 @@ STT_TIMEOUT = httpx.Timeout(connect=5, read=300, write=30, pool=5)
 STT_VERIFY = False
 
 TG_MSG_LIMIT = 4096
+
+# STT usage is charged against the monthly limit: MB per minute of audio.
+STT_MB_PER_MIN = float(os.getenv("STT_MB_PER_MIN", "0.2"))
+
+
+def _stt_cost_bytes(duration_sec: int) -> float:
+    return duration_sec / 60 * STT_MB_PER_MIN * 1024 * 1024
+
+
+def _charge(user_id: int, cost: float) -> None:
+    user = ut.pandas2pydentic(ut.get_user_by_id(user_id))
+    user.use_memory += cost
+    ut.update_row(user)
 
 
 STT_HEALTH_URL = f"https://{STT_HOST}:{STT_PORT}/health"
@@ -63,6 +77,17 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
         logger.warning(f"STT offline ({STT_URL}), voice from {message.from_user.id} skipped")
         return
 
+    user_df = ut.get_user_by_id(message.from_user.id)
+    if user_df.empty:
+        await message.reply("Ти не зареганий натисни /start")
+        return
+    user = ut.pandas2pydentic(user_df)
+    duration = message.voice.duration if message.voice else message.audio.duration
+    cost = _stt_cost_bytes(duration)
+    if user.level.value - user.use_memory < cost:
+        await message.reply("Ви використали свій ліміт на цей місяць")
+        return
+
     wait_msg = await message.reply("Транскрибую аудіо...", disable_notification=True)
 
     try:
@@ -82,6 +107,8 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
             logger.error(f"STT error {resp.status_code}: {resp.text}")
             await wait_msg.edit_text(f"STT error: {resp.status_code}")
             return
+
+        _charge(message.from_user.id, cost)
 
         data = resp.json()
         text = data.get("text", "").strip()
