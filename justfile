@@ -1,3 +1,7 @@
+# STT host: mDNS name by default (Mac's LAN IP changes on every boot).
+# Override per machine: STT_HOST=192.168.50.x just run
+export STT_HOST := env_var_or_default('STT_HOST', 'mac.local')
+
 # First-time setup: install deps + git hooks (run once after cloning)
 setup:
     pip install -r requirements.txt

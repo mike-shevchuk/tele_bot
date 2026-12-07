@@ -69,3 +69,9 @@ jobs:
               sys.exit(1)
           print(f'All {len(files)} .py files parse OK')
           "
+
+      # pytest is a dev-only dependency, so it is installed here rather than in requirements.txt.
+      - name: Run tests (pytest)
+        run: |
+          pip install pytest
+          python -m pytest -q tests/

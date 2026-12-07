@@ -39,6 +39,10 @@ REAL = [
     (E + "[Instagram] De4idRwB5Kd: Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser or --cookies for the authentication.", K.LOGIN_REQUIRED),
     (E + "[youtube] ctomzYsVCu8: Sign in to confirm your age. Use --cookies-from-browser or --cookies for the authentication.", K.AGE_RESTRICTED),
     (E + "Unsupported URL: https://example.com/x", K.UNSUPPORTED),
+    # site-specific: "no video formats" is a photo post only on Instagram,
+    # and /photo/ only in TikTok's "Unsupported URL" error
+    (E + "[youtube] abc: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues", K.UNSUPPORTED),
+    (E + "[TikTok] 123: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429>) https://www.tiktok.com/@x/photo/123", K.RATE_LIMITED),
     (E + "[generic] 'The Golden One\nhttps://youtube.com/watch?v=_4KO-pYuf_0' is not a valid URL", K.UNSUPPORTED),
 ]
 
