@@ -88,49 +88,54 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
         await message.reply("Ви використали свій ліміт на цей місяць")
         return
 
-    wait_msg = await message.reply("Транскрибую аудіо...", disable_notification=True)
-
+    # Reserve the cost now (no await since the check), so parallel voice notes can't all pass it.
+    _charge(message.from_user.id, cost)
+    delivered = False
     try:
-        tg_file = await bot.get_file(file_id)
-        logger.info(f"TG file: {tg_file.file_path}, size={tg_file.file_size}")
+        wait_msg = await message.reply("Транскрибую аудіо...", disable_notification=True)
+        try:
+            tg_file = await bot.get_file(file_id)
+            logger.info(f"TG file: {tg_file.file_path}, size={tg_file.file_size}")
 
-        buf = BytesIO()
-        await bot.download_file(tg_file.file_path, buf)
-        audio_bytes = buf.getvalue()
-        logger.info(f"Downloaded {len(audio_bytes)} bytes")
+            buf = BytesIO()
+            await bot.download_file(tg_file.file_path, buf)
+            audio_bytes = buf.getvalue()
+            logger.info(f"Downloaded {len(audio_bytes)} bytes")
 
-        logger.info(f"Sending to {STT_URL}?language={STT_LANG}&model={STT_MODEL}")
-        resp = await _transcribe(audio_bytes, suffix)
-        logger.info(f"STT response: status={resp.status_code}, content-length={len(resp.content)}")
+            logger.info(f"Sending to {STT_URL}?language={STT_LANG}&model={STT_MODEL}")
+            resp = await _transcribe(audio_bytes, suffix)
+            logger.info(f"STT response: status={resp.status_code}, content-length={len(resp.content)}")
 
-        if resp.status_code != 200:
-            logger.error(f"STT error {resp.status_code}: {resp.text}")
-            await wait_msg.edit_text(f"STT error: {resp.status_code}")
-            return
+            if resp.status_code != 200:
+                logger.error(f"STT error {resp.status_code}: {resp.text}")
+                await wait_msg.edit_text(f"STT error: {resp.status_code}")
+                return
 
-        _charge(message.from_user.id, cost)
+            data = resp.json()
+            text = data.get("text", "").strip()
+            proc_time = data.get("processing_time", "?")
 
-        data = resp.json()
-        text = data.get("text", "").strip()
-        proc_time = data.get("processing_time", "?")
+            if not text:
+                await wait_msg.edit_text("Не вдалося розпізнати текст.")
+                return
 
-        if not text:
-            await wait_msg.edit_text("Не вдалося розпізнати текст.")
-            return
+            reply = f"{text}\n\n{proc_time}s"
+            if len(reply) > TG_MSG_LIMIT:
+                reply = reply[: TG_MSG_LIMIT - 3] + "..."
+            await wait_msg.edit_text(reply)
+            delivered = True
+            logger.success(f"STT done for {message.from_user.id}: {proc_time}s, len={len(text)}")
 
-        reply = f"{text}\n\n{proc_time}s"
-        if len(reply) > TG_MSG_LIMIT:
-            reply = reply[: TG_MSG_LIMIT - 3] + "..."
-        await wait_msg.edit_text(reply)
-        logger.success(f"STT done for {message.from_user.id}: {proc_time}s, len={len(text)}")
-
-    except httpx.ConnectError as e:
-        # Mac went off after the health check: log it, drop the placeholder, no error to the user.
-        logger.error(f"STT connect failed: {STT_URL} -> {e}")
-        await wait_msg.delete()
-    except (httpx.RemoteProtocolError, httpx.ReadError) as e:
-        logger.exception(f"STT disconnect: url={STT_URL}, audio_size={len(audio_bytes) if 'audio_bytes' in dir() else '?'}, error={e}")
-        await wait_msg.edit_text("STT сервер розірвав з'єднання. Спробуйте ще раз.")
-    except Exception as e:
-        logger.exception(f"STT failed: {e}")
-        await wait_msg.edit_text(f"Помилка: {e}")
+        except httpx.ConnectError as e:
+            # Mac went off after the health check: log it, drop the placeholder, no error to the user.
+            logger.error(f"STT connect failed: {STT_URL} -> {e}")
+            await wait_msg.delete()
+        except (httpx.RemoteProtocolError, httpx.ReadError) as e:
+            logger.exception(f"STT disconnect: url={STT_URL}, error={e}")
+            await wait_msg.edit_text("STT сервер розірвав з'єднання. Спробуйте ще раз.")
+        except Exception as e:
+            logger.exception(f"STT failed: {e}")
+            await wait_msg.edit_text(f"Помилка: {e}")
+    finally:
+        if not delivered:
+            _charge(message.from_user.id, -cost)  # refund: no transcript reached the user
