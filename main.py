@@ -200,6 +200,11 @@ async def handle_inst_tick(message: types.Message, cfg):
         ),
         url=message.text,
     )
+    if isinstance(loc_video, list):  # TikTok photo post, see Bot_Func.get_dwn_media
+        await bot_func.send_photos(message, loc_video, answer_cap)  # also deletes them
+        user.use_memory += file_size
+        ut.update_row(user)
+        return
     try:
         ext = os.path.splitext(loc_video)[1].lower()
         if ext in ('.mp4', '.mkv', '.webm'):

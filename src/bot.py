@@ -4,10 +4,15 @@ import contextlib
 import glob
 import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 import yt_dlp
 from src.download_errors import (
+    DownloadErrorKind,
     classify_download_error,
     clean_error_text,
     is_retriable_error,
@@ -281,6 +286,44 @@ class Bot_Func:
         except Exception as e:
             self.log.error(f"Failed to record download issue: {e}")
 
+    def _download_photos(self, url: str, dest_dir: str) -> list[str]:
+        """Photo post (TikTok slideshow) -> image paths in a fresh dir under
+        dest_dir, in post order; [] if gallery-dl fails. yt-dlp has no photo support."""
+        os.makedirs(dest_dir, exist_ok=True)
+        out = tempfile.mkdtemp(prefix="photos_", dir=dest_dir)
+        try:
+            subprocess.run(
+                # audio=false: skip the slideshow's background music track
+                [sys.executable, "-m", "gallery_dl", "-D", out,
+                 "-f", "{num:>03}.{extension}", "-o", "audio=false", url],
+                check=True, capture_output=True, text=True, timeout=180,
+            )
+            photos = sorted(str(f) for f in Path(out).iterdir())
+        except (subprocess.SubprocessError, OSError) as e:
+            self.log.error(f"❌ gallery-dl failed for {url}: {getattr(e, 'stderr', None) or e}")
+            photos = []
+        if not photos:
+            shutil.rmtree(out, ignore_errors=True)
+        return photos
+
+    async def send_photos(self, message, paths: list[str], caption: str) -> None:
+        """Send images as albums (Telegram: 2-10 per album), caption on the
+        first one, then delete them."""
+        try:
+            for i in range(0, len(paths), 10):
+                chunk, cap = paths[i : i + 10], None if i else caption
+                if len(chunk) == 1:
+                    await message.answer_photo(types.FSInputFile(chunk[0]), caption=cap)
+                    continue
+                await message.answer_media_group([
+                    types.InputMediaPhoto(media=types.FSInputFile(p), caption=None if j else cap)
+                    for j, p in enumerate(chunk)
+                ])
+        except Exception as e:
+            await message.reply(f"An error occurred while sending the photos: {e}")
+        finally:
+            shutil.rmtree(os.path.dirname(paths[0]), ignore_errors=True)
+
     async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
         med_url = youtubeLink if youtubeLink else ut.first_url(user_msg.text)
 
@@ -424,6 +467,15 @@ class Bot_Func:
             self._log_media_info(media_info)
         except yt_dlp.utils.DownloadError as e:
             kind = classify_download_error(str(e))
+            if kind is DownloadErrorKind.NO_VIDEO and "tiktok.com" in med_url:
+                # TikTok photo post: returns (image paths, total bytes) instead of (video, bytes)
+                photos = await asyncio.to_thread(
+                    self._download_photos, med_url, os.path.dirname(loc_video)
+                )
+                if photos:
+                    if strt_dwn_msg:
+                        await strt_dwn_msg.delete()
+                    return photos, sum(map(os.path.getsize, photos))
             self.log.error(f"❌ Download error [{kind.value}]: {e}")
             self._record_download_issue(
                 med_url,
