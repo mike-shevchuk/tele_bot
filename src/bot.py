@@ -21,6 +21,9 @@ from aiogram import types
 
 LIMIT_SIZE_UPL_VIDEO = 49
 
+# (link, outtmpl) pairs being downloaded right now; one event loop, so a set is enough.
+_IN_FLIGHT: set[tuple] = set()
+
 # How many times to retry a download when a *transient* error happens
 # (e.g. TikTok "rehydration" extraction flakiness — the same link often
 # succeeds on the next attempt). Backoff grows: RETRY_BASE_DELAY * attempt.
@@ -276,6 +279,23 @@ class Bot_Func:
             self.log.error(f"Failed to record download issue: {e}")
 
     async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
+        """Download once per (link, output path) at a time.
+
+        Two runs of the same link into the same file race on the ``.part`` rename
+        (seen when Telegram redelivered queued messages after a restart). A duplicate
+        request is told to wait instead of starting a second download."""
+        key = (youtubeLink or (user_msg.text or "").strip(), ydl_opts.get("outtmpl"))
+        if key in _IN_FLIGHT:
+            self.log.warning(f"Duplicate download skipped (already in progress): {key}")
+            await user_msg.reply("⏳ Це посилання вже завантажується, зачекай трохи.")
+            return None
+        _IN_FLIGHT.add(key)
+        try:
+            return await self._get_dwn_media(ydl_opts, user_msg, youtubeLink, user_id)
+        finally:
+            _IN_FLIGHT.discard(key)
+
+    async def _get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
         med_url = youtubeLink if youtubeLink else user_msg.text
 
         loc_video = ydl_opts["outtmpl"]
