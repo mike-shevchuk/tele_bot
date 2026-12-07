@@ -669,11 +669,24 @@ class Bot_Func:
 
             if filesize and real_size < LIMIT_SIZE_UPL_VIDEO * 1024 * 1024:
                 buttons.append(
-                    types.InlineKeyboardButton(
-                        text=f"{resolution} {ext} {ut.h_readable(real_size)}",
-                        callback_data=cb1.pack(),
+                    (
+                        fmt,
+                        types.InlineKeyboardButton(
+                            text=f"{resolution} {ext} {ut.h_readable(real_size)}",
+                            callback_data=cb1.pack(),
+                        ),
                     )
                 )
+
+        # Where a height has an H.264 button, drop its AV1/VP9 twins: _ensure_h264
+        # would transcode them (~38 s on the ARM server). Other heights keep theirs.
+        def is_avc1(f):
+            return (f.get("vcodec") or "").startswith("avc1")
+
+        avc1_heights = {f.get("height") for f, _ in buttons if is_avc1(f)}
+        buttons = [
+            b for f, b in buttons if is_avc1(f) or f.get("height") not in avc1_heights
+        ]
 
         if not buttons:
             buttons.append(
