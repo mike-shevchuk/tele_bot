@@ -26,7 +26,7 @@ class _Msg:
 def _bot(monkeypatch, calls):
     bf = Bot_Func(log=_Log(), root_prj=".")
 
-    async def slow_download(ydl_opts, user_msg, youtubeLink="", user_id=None):
+    async def slow_download(ydl_opts, user_msg, youtubeLink="", user_id=None, photos_ok=False):
         calls.append(user_msg.text)
         await asyncio.sleep(0.02)
         return ("file.mp4", 1)

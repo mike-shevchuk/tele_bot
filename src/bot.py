@@ -26,6 +26,7 @@ from aiogram.filters.callback_data import CallbackData
 from aiogram import types
 
 LIMIT_SIZE_UPL_VIDEO = 49
+_PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 # (link, outtmpl) pairs being downloaded right now; one event loop, so a set is enough.
 _IN_FLIGHT: set[tuple] = set()
@@ -289,29 +290,36 @@ class Bot_Func:
         except Exception as e:
             self.log.error(f"Failed to record download issue: {e}")
 
-    def _download_photos(self, url: str, dest_dir: str) -> list[str]:
-        """Photo post (TikTok slideshow) -> image paths in a fresh dir under
-        dest_dir, in post order; [] if gallery-dl fails. yt-dlp has no photo support."""
-        os.makedirs(dest_dir, exist_ok=True)
-        out = tempfile.mkdtemp(prefix="photos_", dir=dest_dir)
+    def _download_photos(self, url: str, dest_dir: str) -> tuple[list[str], int]:
+        """Photo post (TikTok slideshow) -> (image paths in post order, total bytes),
+        in a fresh dir under dest_dir; ([], 0) if gallery-dl got no images.
+        yt-dlp has no photo support. Raises on OS errors (e.g. disk full)."""
+        out, result = None, ([], 0)
         try:
-            subprocess.run(
-                # audio=false: skip the slideshow's background music track
-                [sys.executable, "-m", "gallery_dl", "-D", out,
-                 "-f", "{num:>03}.{extension}", "-o", "audio=false", url],
-                check=True, capture_output=True, text=True, timeout=180,
+            os.makedirs(dest_dir, exist_ok=True)
+            out = tempfile.mkdtemp(prefix="photos_", dir=dest_dir)
+            r = subprocess.run(
+                # tiktok.audio=false: skip the slideshow's music track; "--": url is never an option
+                [sys.executable, "-m", "gallery_dl", "-D", out, "-f", "{num:>03}.{extension}",
+                 "-o", "extractor.tiktok.audio=false", "--", url],
+                capture_output=True, text=True, timeout=180,
             )
-            photos = sorted(str(f) for f in Path(out).iterdir())
-        except (subprocess.SubprocessError, OSError) as e:
-            self.log.error(f"❌ gallery-dl failed for {url}: {getattr(e, 'stderr', None) or e}")
-            photos = []
-        if not photos:
-            shutil.rmtree(out, ignore_errors=True)
-        return photos
+            # A non-zero exit can still leave good images (one 404 in a slideshow): keep them.
+            photos = sorted(str(f) for f in Path(out).iterdir() if f.suffix.lower() in _PHOTO_EXTS)
+            if r.returncode or not photos:
+                self.log.warning(
+                    f"gallery-dl exit {r.returncode}, {len(photos)} images for {url}: {r.stderr[-500:]}"
+                )
+            if photos:
+                result = (photos, sum(map(os.path.getsize, photos)))
+            return result
+        finally:
+            if out and not result[0]:
+                shutil.rmtree(out, ignore_errors=True)
 
-    async def send_photos(self, message, paths: list[str], caption: str) -> None:
+    async def send_photos(self, message, paths: list[str], caption: str) -> bool:
         """Send images as albums (Telegram: 2-10 per album), caption on the
-        first one, then delete them."""
+        first one, then delete them. True if all were sent."""
         try:
             for i in range(0, len(paths), 10):
                 chunk, cap = paths[i : i + 10], None if i else caption
@@ -322,12 +330,14 @@ class Bot_Func:
                     types.InputMediaPhoto(media=types.FSInputFile(p), caption=None if j else cap)
                     for j, p in enumerate(chunk)
                 ])
+            return True
         except Exception as e:
             await message.reply(f"An error occurred while sending the photos: {e}")
+            return False
         finally:
             shutil.rmtree(os.path.dirname(paths[0]), ignore_errors=True)
 
-    async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
+    async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None, photos_ok=False):
         """Download once per (link, output path) at a time.
 
         Two runs of the same link into the same file race on the ``.part`` rename
@@ -340,11 +350,13 @@ class Bot_Func:
             return None
         _IN_FLIGHT.add(key)
         try:
-            return await self._get_dwn_media(ydl_opts, user_msg, youtubeLink, user_id)
+            return await self._get_dwn_media(ydl_opts, user_msg, youtubeLink, user_id, photos_ok)
         finally:
             _IN_FLIGHT.discard(key)
 
-    async def _get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
+    async def _get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None, photos_ok=False):
+        """photos_ok: the caller can send a TikTok photo post, returned as
+        (list of image paths, total bytes) instead of (video path, bytes)."""
         med_url = youtubeLink if youtubeLink else ut.first_url(user_msg.text, ("instagram.com", "tiktok.com"))
 
         loc_video = ydl_opts["outtmpl"]
@@ -487,15 +499,22 @@ class Bot_Func:
             self._log_media_info(media_info)
         except yt_dlp.utils.DownloadError as e:
             kind = classify_download_error(str(e))
-            if kind is DownloadErrorKind.NO_VIDEO and "tiktok.com" in med_url:
-                # TikTok photo post: returns (image paths, total bytes) instead of (video, bytes)
-                photos = await asyncio.to_thread(
-                    self._download_photos, med_url, os.path.dirname(loc_video)
-                )
+            if (
+                photos_ok
+                and kind is DownloadErrorKind.NO_VIDEO
+                and med_url.startswith(("http://", "https://"))
+                and "tiktok.com" in med_url
+            ):
+                try:
+                    photos, total = await asyncio.to_thread(
+                        self._download_photos, med_url, os.path.dirname(loc_video)
+                    )
+                except Exception as photo_err:  # e.g. disk full: reply + record it below
+                    photos, e, kind = [], photo_err, classify_download_error(str(photo_err))
                 if photos:
                     if strt_dwn_msg:
                         await strt_dwn_msg.delete()
-                    return photos, sum(map(os.path.getsize, photos))
+                    return photos, total
             self.log.error(f"❌ Download error [{kind.value}]: {e}")
             self._record_download_issue(
                 med_url,
@@ -508,7 +527,10 @@ class Bot_Func:
             )
             if strt_dwn_msg:
                 await strt_dwn_msg.delete()
-            await user_msg.reply(user_error_message(e, kind))
+            text = user_error_message(e, kind)
+            if kind is DownloadErrorKind.NO_VIDEO and "instagram.com" in med_url:
+                text += " Фото з Instagram потребують входу в акаунт — це додамо згодом."
+            await user_msg.reply(text)
             return
         except Exception as e:
             # e.g. "[Errno 28] No space left on device" lands here, not in DownloadError

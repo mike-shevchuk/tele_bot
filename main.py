@@ -173,7 +173,7 @@ async def handle_inst_tick(message: types.Message, cfg):
         "outtmpl": loc_video,
     }
 
-    res = await bot_func.get_dwn_media(ydl_opts, message, user_id=user.id)
+    res = await bot_func.get_dwn_media(ydl_opts, message, user_id=user.id, photos_ok=True)
     if not res:
         # get_dwn_media already told the user why
         logger.warning(
@@ -195,9 +195,9 @@ async def handle_inst_tick(message: types.Message, cfg):
         url=message.text,
     )
     if isinstance(loc_video, list):  # TikTok photo post, see Bot_Func.get_dwn_media
-        await bot_func.send_photos(message, loc_video, answer_cap)  # also deletes them
-        user.use_memory += file_size
-        ut.update_row(user)
+        if await bot_func.send_photos(message, loc_video, answer_cap):  # also deletes them
+            user.use_memory += file_size
+            ut.update_row(user)
         return
     try:
         ext = os.path.splitext(loc_video)[1].lower()
