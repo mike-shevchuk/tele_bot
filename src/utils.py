@@ -214,6 +214,16 @@ def setup_logger(LOGGER: loguru.logger, data_name="", log_dir=""):
     return logger
 
 
+def first_url(text: str, hosts: tuple[str, ...] = ()) -> str:
+    """The first http(s) link in a message ("title\nhttps://..." shares), preferring
+    one on `hosts`, without trailing punctuation; else the stripped text."""
+    urls = [u.rstrip(").,;:!?»\"'") for u in re.findall(r"https?://\S+", text or "")]
+    for url in urls:
+        if any(host in url for host in hosts):
+            return url
+    return urls[0] if urls else (text or "").strip()
+
+
 def expand_url(url: str) -> str:
     try:
         response = requests.head(url, allow_redirects=True)
