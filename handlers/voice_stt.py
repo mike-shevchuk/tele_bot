@@ -2,11 +2,12 @@ import os
 from io import BytesIO
 
 import httpx
-from aiogram import Bot, Router, types, F
+from aiogram import Bot, F, Router, types
 
 router_stt = Router()
 
-STT_HOST = os.getenv("STT_HOST", "192.168.50.48")
+# Mac's LAN IP changes on every boot, so the default is its stable mDNS name.
+STT_HOST = os.getenv("STT_HOST", "mac.local")
 STT_PORT = os.getenv("STT_PORT", "8069")
 STT_LANG = os.getenv("STT_LANG", "uk")
 STT_MODEL = os.getenv("STT_MODEL", "large-v3-turbo")
@@ -57,6 +58,11 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
 
     logger.info(f"STT request from {message.from_user.id}, suffix={suffix}")
 
+    # Mac is off -> stay silent: no reply, no error message to the user.
+    if not await _check_health(logger):
+        logger.warning(f"STT offline ({STT_URL}), voice from {message.from_user.id} skipped")
+        return
+
     wait_msg = await message.reply("Транскрибую аудіо...", disable_notification=True)
 
     try:
@@ -67,10 +73,6 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
         await bot.download_file(tg_file.file_path, buf)
         audio_bytes = buf.getvalue()
         logger.info(f"Downloaded {len(audio_bytes)} bytes")
-
-        if not await _check_health(logger):
-            await wait_msg.edit_text(f"STT сервіс недоступний ({STT_HOST}:{STT_PORT})")
-            return
 
         logger.info(f"Sending to {STT_URL}?language={STT_LANG}&model={STT_MODEL}")
         resp = await _transcribe(audio_bytes, suffix)
@@ -96,11 +98,12 @@ async def handle_voice(message: types.Message, bot: Bot, logger):
         logger.success(f"STT done for {message.from_user.id}: {proc_time}s, len={len(text)}")
 
     except httpx.ConnectError as e:
+        # Mac went off after the health check: log it, drop the placeholder, no error to the user.
         logger.error(f"STT connect failed: {STT_URL} -> {e}")
-        await wait_msg.edit_text(f"STT сервіс недоступний ({STT_HOST}:{STT_PORT})")
+        await wait_msg.delete()
     except (httpx.RemoteProtocolError, httpx.ReadError) as e:
         logger.exception(f"STT disconnect: url={STT_URL}, audio_size={len(audio_bytes) if 'audio_bytes' in dir() else '?'}, error={e}")
-        await wait_msg.edit_text(f"STT сервер розірвав з'єднання. Спробуйте ще раз.")
+        await wait_msg.edit_text("STT сервер розірвав з'єднання. Спробуйте ще раз.")
     except Exception as e:
         logger.exception(f"STT failed: {e}")
         await wait_msg.edit_text(f"Помилка: {e}")
