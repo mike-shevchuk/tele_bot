@@ -290,7 +290,7 @@ class Bot_Func:
         Two runs of the same link into the same file race on the ``.part`` rename
         (seen when Telegram redelivered queued messages after a restart). A duplicate
         request is told to wait instead of starting a second download."""
-        key = (youtubeLink or (user_msg.text or "").strip(), ydl_opts.get("outtmpl"))
+        key = (youtubeLink or ut.first_url(user_msg.text, ("instagram.com", "tiktok.com")), ydl_opts.get("outtmpl"))
         if key in _IN_FLIGHT:
             self.log.warning(f"Duplicate download skipped (already in progress): {key}")
             await user_msg.reply("⏳ Це посилання вже завантажується, зачекай трохи.")

@@ -65,3 +65,11 @@ def test_same_link_can_be_downloaded_again_after_the_first_finishes(monkeypatch)
     _run(bf, (_Msg("https://a"), "media/1/x"))
     _run(bf, (_Msg("https://a"), "media/1/x"))
     assert len(calls) == 2
+
+
+def test_shared_title_and_bare_link_count_as_the_same_link(monkeypatch):
+    calls = []
+    bf = _bot(monkeypatch, calls)
+    url = "https://vm.tiktok.com/ZN8mTcmPt/"
+    _run(bf, (_Msg("Funny cat\n" + url), "media/1/x"), (_Msg(url), "media/1/x"))
+    assert len(calls) == 1
