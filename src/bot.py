@@ -282,7 +282,7 @@ class Bot_Func:
             self.log.error(f"Failed to record download issue: {e}")
 
     async def get_dwn_media(self, ydl_opts, user_msg, youtubeLink="", user_id=None):
-        med_url = youtubeLink if youtubeLink else ut.first_url(user_msg.text)
+        med_url = youtubeLink if youtubeLink else ut.first_url(user_msg.text, ("instagram.com", "tiktok.com"))
 
         loc_video = ydl_opts["outtmpl"]
         # chat_id = where it happened (can be a group); user_id = who (passed by

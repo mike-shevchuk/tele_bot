@@ -40,12 +40,8 @@ _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
         "inappropriate for some users",
         "isn't available to everyone",  # Instagram sensitive content
     ),
-    # Before UNSUPPORTED: a TikTok photo link fails as "Unsupported URL .../photo/...".
-    DownloadErrorKind.NO_VIDEO: (
-        "there is no video in this post",
-        "no video formats found",
-        "/photo/",
-    ),
+    # Instagram "No video formats found" and TikTok photo links: see classify_download_error.
+    DownloadErrorKind.NO_VIDEO: ("there is no video in this post",),
     DownloadErrorKind.LOGIN_REQUIRED: (
         "sign in to confirm you're not a bot",
         "sign in",
@@ -83,6 +79,7 @@ _ERROR_KIND_MARKERS: dict[DownloadErrorKind, tuple[str, ...]] = {
     DownloadErrorKind.UNSUPPORTED: (
         "unsupported url",
         "no suitable extractor",
+        "no video formats found",
         "[instagram:user]",  # a profile link, not a post (also says "unable to extract")
         "is not a valid url",
     ),
@@ -153,6 +150,14 @@ def classify_download_error(msg: str) -> DownloadErrorKind:
     low = msg.lower()
     for kind, markers in _ERROR_KIND_MARKERS.items():
         if any(marker in low for marker in markers):
+            return kind
+        # Photo posts whose text is only "no video" on one site: Instagram's
+        # "No video formats found" (YouTube's stays UNSUPPORTED) and TikTok's
+        # "Unsupported URL .../photo/..." (a 429 on a /photo/ URL stays RATE_LIMITED).
+        if kind is DownloadErrorKind.NO_VIDEO and (
+            ("[instagram]" in low and "no video formats found" in low)
+            or ("unsupported url" in low and "tiktok.com/" in low and "/photo/" in low)
+        ):
             return kind
     return DownloadErrorKind.UNKNOWN
 

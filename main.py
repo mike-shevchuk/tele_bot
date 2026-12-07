@@ -72,7 +72,7 @@ async def start_user(message: types.Message):
 )
 async def cmd_numbers(message: types.Message):
     user_bot = message.from_user
-    link = ut.expand_url(ut.first_url(message.text))
+    link = ut.expand_url(ut.first_url(message.text, ("youtu.be", "youtube.com")))
     link = link.split("&list")[0]
     logger.info(f"{link=}")
     df_t = ut.get_user_by_id(user_bot.id)
@@ -105,6 +105,7 @@ async def cmd_numbers(message: types.Message):
     try:
         res = bot_func.get_keyboard(link)
     except Exception as e:
+        logger.exception(f"get_keyboard failed for {link}")
         kind = classify_download_error(str(e))
         bot_func._record_download_issue(
             link, "formats_error", error=e, chat_id=message.chat.id,
@@ -112,14 +113,6 @@ async def cmd_numbers(message: types.Message):
         )
         await wait_bot_msg.delete()
         await message.answer(user_error_message(e, kind))
-        return
-    if not res:
-        await message.answer(
-            "Не вдалося завантажити. Перевір посилання і спробуй ще раз."
-        )
-        logger.warning(
-            f"Failed to download media formats with link {message.text}\n\n\n"
-        )
         return
 
     yt_info, all_butons = res
