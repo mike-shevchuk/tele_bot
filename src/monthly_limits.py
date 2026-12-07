@@ -18,7 +18,8 @@ def apply_monthly_reset(df: pd.DataFrame, skip_zero: bool) -> tuple[pd.DataFrame
         notify_mask = df["use_memory"] > 0
     else:
         notify_mask = pd.Series(True, index=df.index)
-    notify_ids = [int(uid) for uid in df.loc[notify_mask, "id"]]
+    # get_reg_users() indexes the frame by user id
+    notify_ids = [int(uid) for uid in df.index[notify_mask]]
     out = df.copy()
     out["use_memory"] = 0
     return out, notify_ids
@@ -34,7 +35,7 @@ async def monthly_reset_loop(bot, logger, skip_zero: bool, check_every: int = 36
         utils as ut,  # imported here so the pure helper stays dependency-light
     )
 
-    marker = ut.get_prj_root() / MARKER_NAME
+    marker = ut.root_prj / MARKER_NAME  # same root as data/reg_user.csv, not cwd
     marker.parent.mkdir(parents=True, exist_ok=True)
     while True:
         try:

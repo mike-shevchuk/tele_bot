@@ -3,7 +3,8 @@ from src.monthly_limits import apply_monthly_reset
 
 
 def _df():
-    return pd.DataFrame({"id": [1, 2, 3], "use_memory": [0.0, 5.0, 0.0]})
+    # same shape as utils.get_reg_users(): indexed by id
+    return pd.DataFrame({"id": [1, 2, 3], "use_memory": [0.0, 5.0, 0.0]}).set_index("id")
 
 
 def test_skip_zero_notifies_only_users_who_used_memory():
